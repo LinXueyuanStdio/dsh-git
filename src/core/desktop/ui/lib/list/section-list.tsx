@@ -1,6 +1,9 @@
 import * as React from 'react'
-import * as ReactDOM from 'react-dom'
-import { Grid, AutoSizer, Index } from 'react-virtualized'
+import { Grid } from 'react-virtualized'
+import { AutoSizer } from 'react-virtualized-auto-sizer'
+import { gridDomElement } from './virtualized-grid'
+
+type Index = { index: number }
 import { shallowEquals, structuralEquals } from '../../../lib/equality'
 import { FocusContainer } from '../../lib/focus-container'
 import { ListRow } from './list-row'
@@ -1004,8 +1007,8 @@ export class SectionList extends React.Component<
       indexPath
     )
 
-    const grid = ReactDOM.findDOMNode(this.rootGrid)
-    if (!(grid instanceof HTMLElement)) {
+    const grid = gridDomElement(this.rootGrid)
+    if (grid === null) {
       return
     }
     const gridHeight = grid.getBoundingClientRect().height
@@ -1153,9 +1156,9 @@ export class SectionList extends React.Component<
       // programmatically to the grid so that keyboard navigation still works
       if (element === null) {
         const rowGrid = this.grids.get(rowIndex.section)
-        if (rowGrid === undefined) {
-          const grid = ReactDOM.findDOMNode(rowGrid)
-          if (grid instanceof HTMLElement) {
+        if (rowGrid !== undefined) {
+          const grid = gridDomElement(rowGrid)
+          if (grid !== null) {
             grid.focus({ preventScroll: true })
           }
         }

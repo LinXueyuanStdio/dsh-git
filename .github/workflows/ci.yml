@@ -37,7 +37,7 @@ jobs:
       # devDependencies 里的 @types/node ^22 对齐。
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24.22.3
           cache: npm
 
       # 用 `npm ci` 而不是 `npm install`:lockfile 与 package.json 不一致时
@@ -86,7 +86,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24.22.3
           cache: npm
 
       - name: 安装依赖

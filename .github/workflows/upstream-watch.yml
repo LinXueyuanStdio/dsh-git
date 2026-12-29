@@ -95,7 +95,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24.22.3
           cache: npm
 
       # 这一步**重试**:`dugite`(devDependency,git 二进制的包装)的 postinstall 要去

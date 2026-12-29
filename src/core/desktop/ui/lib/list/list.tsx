@@ -1,6 +1,7 @@
 import * as React from 'react'
-import * as ReactDOM from 'react-dom'
-import { Grid, AutoSizer } from 'react-virtualized'
+import { Grid } from 'react-virtualized'
+import { AutoSizer } from 'react-virtualized-auto-sizer'
+import { gridDomElement } from './virtualized-grid'
 import { shallowEquals, arrayEquals } from '../../../lib/equality'
 import { FocusContainer } from '../../lib/focus-container'
 import { ListRow } from './list-row'
@@ -1106,8 +1107,8 @@ export class List extends React.Component<IListProps, IListState> {
       // The currently focused row is going being unmounted so we'll move focus
       // programmatically to the grid so that keyboard navigation still works
       if (element === null) {
-        const grid = ReactDOM.findDOMNode(this.grid)
-        if (grid instanceof HTMLElement) {
+        const grid = gridDomElement(this.grid)
+        if (grid !== null) {
           grid.focus({ preventScroll: true })
         }
       } else {
@@ -1750,8 +1751,8 @@ export class List extends React.Component<IListProps, IListState> {
       this.scrollRowToVisible(lastSelectedRow)
     } else {
       if (this.grid) {
-        const element = ReactDOM.findDOMNode(this.grid) as HTMLDivElement
-        if (element) {
+        const element = gridDomElement(this.grid)
+        if (element !== null) {
           element.focus()
         }
       }

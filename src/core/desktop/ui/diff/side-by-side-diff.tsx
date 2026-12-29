@@ -23,13 +23,13 @@ import {
 import classNames from 'classnames'
 import {
   List,
-  AutoSizer,
   CellMeasurerCache,
   CellMeasurer,
   ListRowProps,
   OverscanIndicesGetterParams,
   defaultOverscanIndicesGetter,
 } from 'react-virtualized'
+import { AutoSizer } from 'react-virtualized-auto-sizer'
 import {
   CheckBoxIdentifier,
   IRowSelectableGroup,
@@ -68,9 +68,7 @@ import {
 } from './text-diff-expansion'
 import { IMenuItem } from '../../lib/menu-item'
 import { DiffContentsWarning } from './diff-contents-warning'
-import { findDOMNode } from 'react-dom'
 import escapeRegExp from 'lodash/escapeRegExp'
-import ReactDOM from 'react-dom'
 import { AriaLiveContainer } from '../accessibility/aria-live-container'
 
 const DefaultRowHeight = 20
@@ -290,16 +288,15 @@ export class SideBySideDiff extends React.Component<
     this.addContextMenuListenerToDiff()
   }
 
+  private getDiffListElement = (): HTMLElement | null =>
+    this.diffContainer?.querySelector<HTMLElement>('.ReactVirtualized__Grid') ?? null
+
   private addContextMenuListenerToDiff = () => {
-    const diffNode = findDOMNode(this.virtualListRef.current)
-    const diff = diffNode instanceof HTMLElement ? diffNode : null
-    diff?.addEventListener('contextmenu', this.onContextMenuText)
+    this.getDiffListElement()?.addEventListener('contextmenu', this.onContextMenuText)
   }
 
   private removeContextMenuListenerFromDiff = () => {
-    const diffNode = findDOMNode(this.virtualListRef.current)
-    const diff = diffNode instanceof HTMLElement ? diffNode : null
-    diff?.removeEventListener('contextmenu', this.onContextMenuText)
+    this.getDiffListElement()?.removeEventListener('contextmenu', this.onContextMenuText)
   }
 
   private onCutOrCopy = (ev: ClipboardEvent) => {
@@ -472,9 +469,7 @@ export class SideBySideDiff extends React.Component<
   }
 
   private focusListElement = () => {
-    const diffNode = findDOMNode(this.virtualListRef.current)
-    const diff = diffNode instanceof HTMLElement ? diffNode : null
-    diff?.focus()
+    this.getDiffListElement()?.focus()
   }
 
   /**
@@ -1266,8 +1261,8 @@ export class SideBySideDiff extends React.Component<
       return
     }
 
-    const listNode = ReactDOM.findDOMNode(list)
-    if (!(listNode instanceof Element)) {
+    const listNode = this.getDiffListElement()
+    if (listNode === null) {
       return
     }
 

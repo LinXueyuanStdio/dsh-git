@@ -64,7 +64,6 @@ import {
 } from '../core/desktop/ui/lib/list/selection.ts';
 import type { SelectionDirection } from '../core/desktop/ui/lib/list/selection.ts';
 import { Grid } from 'react-virtualized';
-import * as ReactDOM from 'react-dom';
 import { __DARWIN__ } from './desktop-globals.ts';
 import { AriaLiveContainer } from '../core/desktop/ui/accessibility/aria-live-container.tsx';
 import { match } from '../core/desktop/lib/fuzzy-find.ts';
@@ -1156,8 +1155,8 @@ export function ChangesFileList(props: IChangesFileListProps): React.ReactNode {
        * 用 `gridRef.current` 而不是 `containerRef.current.querySelector(...)`:
        * 后者要**抄一遍 react-virtualized 的类名**,而类名是它自己的内部约定。
        */
-      const node = gridRef.current === null ? null : ReactDOM.findDOMNode(gridRef.current);
-      if (node instanceof HTMLElement) { node.focus(); }
+      const node = containerRef.current?.querySelector<HTMLElement>('[role="grid"][tabindex]') ?? null;
+      if (node !== null) { node.focus(); }
       return;
     }
     /*

@@ -5,6 +5,27 @@
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-30
+
+### 升级
+
+- **支持 `@deepseek-ai/dsh@0.4.0-rc.2`**(Node.js `^24.22.3 || >=26.13.1`、React 19)。
+  - 宿主的 Web 路由从 0.4.0 起默认要求认证:`webServer.register` 显式声明 `auth: 'anonymous'`,
+    路由仍由 handler 按 socket 地址强制 loopback,本机客户端与 e2e 的直连请求不再被认证网关挡住。
+  - 自动探测当前工作区兼容 0.4.0 的 workspace 环境模型:优先读
+    `workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)`,旧版 `workspace.path` 保留回退。
+  - 客户端适配 React 19:移除 `findDOMNode` / `ReactDOM.render` 调用;`react-virtualized` 升到 10(支持 React 19),
+    `AutoSizer` 改用独立包 `react-virtualized-auto-sizer`;`react` / `react-dom` peer 升到 `^19.3.1`,
+    `@types/react` / `@types/react-dom` 升到 19.3。
+  - `engines` 增加 `dsh: ">=0.2.0-rc.2 <0.5.0"`;CI / E2E / 发布 workflow 的 Node 升到 24.22.3;
+    `@deepseek-ai/schemastery` peer 放宽到 `>=3.18.4 <4`(宿主 0.4.0 是 3.21.x)。
+  - 端到端部署测试已在 `@deepseek-ai/dsh@0.4.0-rc.2` 上通过(本机 `--skip-push`,含右侧栏、仓库自动探测、暂存、提交)。
+
+### 修复
+
+- **React 19 宿主上 Changes 面板不再整块渲染失败。** `react-dom` 19 移除了 `findDOMNode` / `ReactDOM.render`;
+  变更列表、侧栏 diff、History/列表的焦点与右键菜单改用真实 DOM 节点查询,Octicon 工具改用 `createRoot` + `flushSync`。
+
 ### 兼容
 
 - 端到端部署测试已在 `@deepseek-ai/dsh@0.2.1-rc.3` 上通过([run](https://github.com/LinXueyuanStdio/dsh-git/actions/runs/39925930568))。
@@ -214,7 +235,8 @@
 - 远端页签以 GitHub 为准；本地**未推送**的提交在 Code 树里看不到对应文件。
 - 暂存是**文件级**的（M1），没有 hunk 级暂存。
 
-[Unreleased]: https://github.com/LinXueyuanStdio/dsh-git/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/LinXueyuanStdio/dsh-git/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/LinXueyuanStdio/dsh-git/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/LinXueyuanStdio/dsh-git/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/LinXueyuanStdio/dsh-git/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/LinXueyuanStdio/dsh-git/compare/v1.1.0...v1.1.1

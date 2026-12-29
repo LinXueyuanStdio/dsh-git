@@ -301,7 +301,7 @@ interface HostCtx {
    */
   on?(event: string, listener: (subject: string) => void): (() => void) | undefined;
   webServer?: {
-    register(route: { kind: 'prefix' | 'exact'; path: string; handler: (req: unknown, res: unknown) => void }): () => void;
+    register(route: { kind: 'prefix' | 'exact'; path: string; auth?: 'anonymous' | 'required' | 'deny'; handler: (req: unknown, res: unknown) => void }): () => void;
   };
   subprocess?: unknown;
   storageDomain?: { open(spec: unknown): Promise<DomainLike> };
@@ -732,7 +732,13 @@ export function apply(ctx: Context, config?: PluginConfig): () => void {
    */
   const currentWorkspace = async (sessionId: string): Promise<string | null> => {
     let workspaces: {
-      list(): readonly { path: string; updatedAt: string; sessionIds: readonly string[] }[];
+      list(): readonly {
+        path?: string;
+        defaultEnvironmentId?: string;
+        updatedAt: string;
+        sessionIds: readonly string[];
+      }[];
+      environments?: { mainDirectory(id: string): string };
     } | undefined;
     try {
       workspaces = host.get?.('workspaceRegistry') as typeof workspaces;
@@ -741,12 +747,29 @@ export function apply(ctx: Context, config?: PluginConfig): () => void {
       return null;
     }
     if (workspaces === undefined || typeof workspaces.list !== 'function') return null;
+    const pathOf = (w: { path?: string; defaultEnvironmentId?: string }): string | null => {
+      if (typeof w.path === 'string' && w.path !== '') return w.path;
+      if (typeof w.defaultEnvironmentId === 'string' && typeof workspaces?.environments?.mainDirectory === 'function') {
+        try {
+          const dir = workspaces.environments.mainDirectory(w.defaultEnvironmentId);
+          return typeof dir === 'string' && dir !== '' ? dir : null;
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    };
     try {
       const all = workspaces.list();
       if (all.length === 0) return null;
       const mine = sessionId === '' ? undefined : all.find((w) => w.sessionIds.includes(sessionId));
-      if (mine !== undefined) return mine.path;
-      return [...all].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))[0].path;
+      if (mine !== undefined) return pathOf(mine);
+      const sorted = [...all].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+      for (const w of sorted) {
+        const dir = pathOf(w);
+        if (dir !== null) return dir;
+      }
+      return null;
     } catch (error) {
       log(`[dsh-git] 读取工作区列表失败: ${messageOf(error)}`);
       return null;
@@ -921,6 +944,9 @@ export function apply(ctx: Context, config?: PluginConfig): () => void {
       disposers.push(webServer.register({
         kind: 'prefix',
         path: ROUTE_PREFIX,
+        // 访问门在 handler 里按 socket 地址强制 loopback(见 host/routes.ts);
+        // DSH 0.4.0 起 WebRoute 的 auth 默认是 required,这里显式声明 anonymous。
+        auth: 'anonymous',
         handler: createGitHandler({
           git, registry, llm: generator, auth, alive,
           /*

@@ -190,8 +190,8 @@ step('预检:node / dsh / Chrome / playwright');
 
 const nodeMajor = Number(process.versions.node.split('.')[0]);
 info(`node ${process.version}`);
-if (nodeMajor < 22) {
-  throw new Error(`node >= 22 才能跑(当前 ${process.version})`);
+if (nodeMajor < 24) {
+  throw new Error(`node >= 24 才能跑(当前 ${process.version})`);
 }
 
 /** 当前 dsh CLI 版本 —— profile 的 bundle 就按它锁。 */
