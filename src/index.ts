@@ -777,8 +777,16 @@ export function apply(ctx: Context, config?: PluginConfig): () => void {
   };
 
   // ---------- 生命周期 ----------
-  // 资源在 ctx.effect 里登记(cordis 卸载时会调用),同时把同一个 teardown
-  // 作为 apply 的返回值交出去 —— 两条路都能清理,测试也能直接驱动它。
+  // 清理必须挂在 **ctx.effect** 上,不能只靠 `apply` 的返回值:
+  // cordis 4.3 用 `isConstructor(fn)`(有没有 `prototype`)来区分「函数插件」与
+  // 「类插件」,而 `export function apply(...)` 这种普通函数声明**有** prototype ⇒
+  // 它被当成类插件用 `new apply(ctx, config)` 调用,返回的 cleanup 被 `new` 当成
+  // 实例、`runtime.callback(...)` 最终返回 `undefined` ⇒ **disposer 根本不会被收集**。
+  // 后果不是「少停几个定时器」:宿主模块热重载(DSH 升级/插件更新)时旧 fiber 卸载,
+  // `/dsh-git` 前缀路由仍留在宿主的 webServer 路由表里,新实例再 `register` 同一个
+  // 前缀就抛 `webserver: duplicate prefix route "/dsh-git"` —— 它在异步初始化里、
+  // 没人接的 promise ⇒ 变成 `unhandledRejection` ⇒ DSH 进程 `exit 1`。
+  // 所以 teardown 同时登记成一个 effect;返回值保留,方便探针/直接调用 apply 的代码。
   let disposed = false;
   const disposers: (() => void)[] = [];
 
@@ -898,98 +906,127 @@ export function apply(ctx: Context, config?: PluginConfig): () => void {
 
   ctx.effect(() => {
     void (async () => {
-      if (host.storageDomain !== undefined) {
-        try {
-          const opened = await host.storageDomain.open(DOMAIN_SPEC);
-          if (disposed) {
-            await opened.close?.();
-            return;
+      try {
+        if (host.storageDomain !== undefined) {
+          try {
+            const opened = await host.storageDomain.open(DOMAIN_SPEC);
+            if (disposed) {
+              await opened.close?.();
+              return;
+            }
+            domainHolder.domain = opened;
+            // 把 domain 挂到**同一个** registry 上并装载已存状态。
+            // (曾经改用「另一个实例 + adopt(state)」,结果 domain 没搬过去,
+            //  persist() 静默空转,清单与令牌重启即丢。)
+            await registry.useDomain(opened);
+          } catch (error) {
+            log(`[dsh-git] storage domain 打开失败,本次运行只在内存里(重启会丢清单): ${messageOf(error)}`);
           }
-          domainHolder.domain = opened;
-          // 把 domain 挂到**同一个** registry 上并装载已存状态。
-          // (曾经改用「另一个实例 + adopt(state)」,结果 domain 没搬过去,
-          //  persist() 静默空转,清单与令牌重启即丢。)
-          await registry.useDomain(opened);
-        } catch (error) {
-          log(`[dsh-git] storage domain 打开失败,本次运行只在内存里(重启会丢清单): ${messageOf(error)}`);
         }
-      }
-      await registry.whenReady();
-      if (disposed) return;
+        await registry.whenReady();
+        if (disposed) return;
 
-      // 凭据服务接线。**刻意不 await**:`bootstrap()` 要读凭据文件、可能还要等
-      // 跨进程写锁(宿主给的是 30 秒的上限,见 `credentials-local/src/index.ts:112`),
-      // 而路由必须尽快挂上。这段时间 `githubToken()` 读到的是空(还没接上),接上
-      // 之后由 `bootstrap()` 补齐 —— 令牌不在别处,没有第二个来源可读。
-      void startTokenHome()
-        .catch((error) => {
-          log(`[dsh-git] 凭据服务接线失败(GitHub 令牌只在内存里,重启后需要重新登录): ${messageOf(error)}`);
-        })
-        /*
-         * ★ **长连接的启动点**(就是这一行)。放在 `startTokenHome()` 的
-         * `bootstrap()` **之后**:早于它 `githubToken()` 还是空串 ⇒ `AliveStore`
-         * 一个订阅都不会建(而且不会自己重试)。`startAlive()` 内部对
-         * 「未登录」与「已启动过」都幂等。
-         */
-        .then(() => startAlive())
-        .catch((error) => {
-          log(`[dsh-git] Alive 长连接启动失败(数据面维持轮询): ${messageOf(error)}`);
-        });
-
-      const webServer = host.webServer;
-      if (webServer === undefined || typeof webServer.register !== 'function') {
-        log('[dsh-git] webServer 不可用,/dsh-git 路由未注册。');
-        return;
-      }
-      disposers.push(webServer.register({
-        kind: 'prefix',
-        path: ROUTE_PREFIX,
-        // 访问门在 handler 里按 socket 地址强制 loopback(见 host/routes.ts);
-        // DSH 0.4.0 起 WebRoute 的 auth 默认是 required,这里显式声明 anonymous。
-        auth: 'anonymous',
-        handler: createGitHandler({
-          git, registry, llm: generator, auth, alive,
+        // 凭据服务接线。**刻意不 await**:`bootstrap()` 要读凭据文件、可能还要等
+        // 跨进程写锁(宿主给的是 30 秒的上限,见 `credentials-local/src/index.ts:112`),
+        // 而路由必须尽快挂上。这段时间 `githubToken()` 读到的是空(还没接上),接上
+        // 之后由 `bootstrap()` 补齐 —— 令牌不在别处,没有第二个来源可读。
+        void startTokenHome()
+          .catch((error) => {
+            log(`[dsh-git] 凭据服务接线失败(GitHub 令牌只在内存里,重启后需要重新登录): ${messageOf(error)}`);
+          })
           /*
-           * ★ LFS 覆盖检查(2026-10)—— 上游 `lib/git/lfs.ts:107` 的宿主接线。
-           *
-           * 消费者:`docs/probes/README-probe-index.md` 里那条「超大文件告警」
-           * (上游 `ui/changes/sidebar.tsx:159-183`):先由镜像
-           * `lib/large-files.ts` 判 >100 MiB,再由这条判「是否被 LFS 覆盖」。
-           * 注入的实现在 `src/host/lfs-check.ts`(逐字复用镜像那份
-           * `filesNotTrackedByLFS`,一行都没重写)。
+           * ★ **长连接的启动点**(就是这一行)。放在 `startTokenHome()` 的
+           * `bootstrap()` **之后**:早于它 `githubToken()` 还是空串 ⇒ `AliveStore`
+           * 一个订阅都不会建(而且不会自己重试)。`startAlive()` 内部对
+           * 「未登录」与「已启动过」都幂等。
            */
-          lfs: { untracked: (root, files) => lfsUntracked(root, files) },
-          // 只有宿主真的拿得到选择服务时才把 pickDirectory 交给路由 ——
-          // 否则 health/repos 会谎报 canPickDirectory:true,界面就会把按钮渲染成可用。
-          ...(hasHostPicker() ? { pickDirectory } : {}),
-          system, currentWorkspace, buildStamp: BUILD_STAMP, log,
-        }) as unknown as (req: unknown, res: unknown) => void,
-      }));
-      const storage = registry.storageStatus();
-      // 带上构建时间戳(UTC):排查时一眼看出运行中的是不是最新产物 —— 上一轮就是
-      // 因为旧实例的注册行没有任何版本信息,白费了很多时间。
-      // `自动刷新`/`clientId` 两项是**声明了 Config 之后**才有的可读回证据:
-      // 它们证明 schema 真的被 `resolveConfig()` 求值过(默认值也生效),而不是只被导出。
-      // `clientId` 这一项还报**来源**(config / 环境变量 / 未配置):这三档的后果不同 ——
-      // 「配了」既不等于「能用」,也不等于「限额是自己的 App」(见 `resolveClientId()`)。
-      //
-      // ⚠️ **这一行刻意不报令牌来源**:它先于 `startTokenHome()` 完成,那时还没有值
-      // 可报。来源由 `startTokenHome()` 在 `bootstrap()` **之后**单独记一行。
-      log(`[dsh-git] 已注册 ${ROUTE_PREFIX}/* (build ${BUILD_STAMP} UTC;本地仓库 ${registry.list().length} 个,`
-        + `存储 ${storage.persistent ? '持久化' : '仅内存'}${storage.error === null ? '' : `,存储错误: ${storage.error}`};`
-        + `Pulls 自动刷新 ${config?.autoSec.get() ?? 0} 秒;clientId ${describeClientIdSource(clientId.source)})`);
-      if (tokenBridge.service === null) {
-        // 这里 `service` 仍为 null 通常只是**时序**:路由不等凭据接线,而 `ctx.inject`
-        // 的回调要到稍后才跑 —— 实测同一秒内:`已注册` → 这一行 → `令牌来源
-        // credentials-file`,相隔约 4ms。所以这一行**不能**写成终局判断,只报「暂时」;
-        // 真正的结算行是 `startTokenHome()` 在 `bootstrap()` 之后记的那一条。
-        log(`[dsh-git] 还没接上 credentials 服务(引用 ${GITHUB_TOKEN_REF}):令牌暂时只在`
-          + '内存里;接上之后会自动切过去,届时再记一行来源。');
+          .then(() => startAlive())
+          .catch((error) => {
+            log(`[dsh-git] Alive 长连接启动失败(数据面维持轮询): ${messageOf(error)}`);
+          });
+
+        const webServer = host.webServer;
+        if (webServer === undefined || typeof webServer.register !== 'function') {
+          log('[dsh-git] webServer 不可用,/dsh-git 路由未注册。');
+          return;
+        }
+        /*
+         * 路由注册可能撞上「孤儿路由」:≤1.3.0 的版本把 disposer 只放在 apply 的返回值里,
+         * 而那个返回值不会被 cordis 收集 ⇒ 从旧版本热更新过来的同一进程里,旧实例的
+         * `/dsh-git` 路由还在宿主路由表里。宿主没有「按前缀反查属主并注销」的 API,这里
+         * 无法替旧实例清理;抛出去会变成未处理拒绝并把整个 DSH 进程带走,所以降级为一条
+         * 日志:旧 handler 暂时继续服务,重启 DSH 后新实例就能正常注册。
+         */
+        let disposeRoute: () => void;
+        try {
+          disposeRoute = webServer.register({
+            kind: 'prefix',
+            path: ROUTE_PREFIX,
+            // 访问门在 handler 里按 socket 地址强制 loopback(见 host/routes.ts);
+            // DSH 0.4.0 起 WebRoute 的 auth 默认是 required,这里显式声明 anonymous。
+            auth: 'anonymous',
+            handler: createGitHandler({
+              git, registry, llm: generator, auth, alive,
+              /*
+               * ★ LFS 覆盖检查(2026-10)—— 上游 `lib/git/lfs.ts:107` 的宿主接线。
+               *
+               * 消费者:`docs/probes/README-probe-index.md` 里那条「超大文件告警」
+               * (上游 `ui/changes/sidebar.tsx:159-183`):先由镜像
+               * `lib/large-files.ts` 判 >100 MiB,再由这条判「是否被 LFS 覆盖」。
+               * 注入的实现在 `src/host/lfs-check.ts`(逐字复用镜像那份
+               * `filesNotTrackedByLFS`,一行都没重写)。
+               */
+              lfs: { untracked: (root, files) => lfsUntracked(root, files) },
+              // 只有宿主真的拿得到选择服务时才把 pickDirectory 交给路由 ——
+              // 否则 health/repos 会谎报 canPickDirectory:true,界面就会把按钮渲染成可用。
+              ...(hasHostPicker() ? { pickDirectory } : {}),
+              system, currentWorkspace, buildStamp: BUILD_STAMP, log,
+            }) as unknown as (req: unknown, res: unknown) => void,
+          });
+        } catch (error) {
+          log(`[dsh-git] ${ROUTE_PREFIX} 路由注册失败(宿主里已有同前缀路由,通常是热更新/升级时旧实例没有释放)`
+            + `: ${messageOf(error)}。本次跳过注册;旧实例的 handler 仍在服务,重启 DSH 后恢复。`);
+          return;
+        }
+        disposers.push(disposeRoute);
+        const storage = registry.storageStatus();
+        // 带上构建时间戳(UTC):排查时一眼看出运行中的是不是最新产物 —— 上一轮就是
+        // 因为旧实例的注册行没有任何版本信息,白费了很多时间。
+        // `自动刷新`/`clientId` 两项是**声明了 Config 之后**才有的可读回证据:
+        // 它们证明 schema 真的被 `resolveConfig()` 求值过(默认值也生效),而不是只被导出。
+        // `clientId` 这一项还报**来源**(config / 环境变量 / 未配置):这三档的后果不同 ——
+        // 「配了」既不等于「能用」,也不等于「限额是自己的 App」(见 `resolveClientId()`)。
+        //
+        // ⚠️ **这一行刻意不报令牌来源**:它先于 `startTokenHome()` 完成,那时还没有值
+        // 可报。来源由 `startTokenHome()` 在 `bootstrap()` **之后**单独记一行。
+        log(`[dsh-git] 已注册 ${ROUTE_PREFIX}/* (build ${BUILD_STAMP} UTC;本地仓库 ${registry.list().length} 个,`
+          + `存储 ${storage.persistent ? '持久化' : '仅内存'}${storage.error === null ? '' : `,存储错误: ${storage.error}`};`
+          + `Pulls 自动刷新 ${config?.autoSec.get() ?? 0} 秒;clientId ${describeClientIdSource(clientId.source)})`);
+        if (tokenBridge.service === null) {
+          // 这里 `service` 仍为 null 通常只是**时序**:路由不等凭据接线,而 `ctx.inject`
+          // 的回调要到稍后才跑 —— 实测同一秒内:`已注册` → 这一行 → `令牌来源
+          // credentials-file`,相隔约 4ms。所以这一行**不能**写成终局判断,只报「暂时」;
+          // 真正的结算行是 `startTokenHome()` 在 `bootstrap()` 之后记的那一条。
+          log(`[dsh-git] 还没接上 credentials 服务(引用 ${GITHUB_TOKEN_REF}):令牌暂时只在`
+            + '内存里;接上之后会自动切过去,届时再记一行来源。');
+        }
+      } catch (error) {
+        // 任何初始化期失败都不许变成 unhandledRejection:DSH 的 app-boot 把它当
+        // `fatal load failure` 并 exit 1(本次 `duplicate prefix route` 就是这么把应用
+        // 打挂的)。日志留下原因,宿主继续跑。
+        log(`[dsh-git] 初始化未完成(插件降级运行):${messageOf(error)}`);
       }
     })();
   }, 'dsh-git: storage + routes');
 
-  return () => {
+  /**
+   * 释放本实例拥有的全部资源(幂等)。由下面登记的 effect 在 fiber 卸载时调用,
+   * 也作为 apply 的返回值交给探针/直接调用方。
+   */
+  const teardown = (): void => {
+    if (disposed) {
+      return;
+    }
     disposed = true;
     /*
      * ★ **长连接的停止点**(就是这一行)。`AliveService.stop()` 走的是上游
@@ -1011,6 +1048,11 @@ export function apply(ctx: Context, config?: PluginConfig): () => void {
       domainHolder.domain = null;
     }
   };
+
+  // ⚠️ 这一条才是 cordis 真正会执行的清理(原因见上面「生命周期」那一段)。
+  ctx.effect(() => teardown, 'dsh-git: teardown');
+
+  return teardown;
 }
 
 /** 设置里钉住的模型 `provider/model`。 */

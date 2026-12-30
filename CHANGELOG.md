@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+### 修复
+
+- **升级/热更新时插件不再把 DSH 宿主带崩(`webserver: duplicate prefix route "/dsh-git"`)。**
+  根因:`export function apply` 在 cordis 4.3 里被 `isConstructor` 当成类插件、用 `new apply(...)`
+  调用,`apply` 的返回值不会被当成 disposer 收集 ⇒ DSH 热更新(插件升级 / 宿主模块重载)卸载旧
+  fiber 时,`/dsh-git` 前缀路由仍留在宿主路由表里,新实例再注册同一前缀就抛错;它发生在异步初始化
+  里、没人接的 promise ⇒ `unhandledRejection` ⇒ `dsh: fatal load failure ... exit 1`。
+  现在 teardown(路由注销 / Alive 长连接停止 / 凭据接线与 `ctx.inject` 释放 / storage domain 关闭)
+  登记在 `ctx.effect` 上,随 fiber 卸载真正执行;初始化期的异常只记日志降级,不再变成未处理拒绝。
+  若宿主里已经有旧版本残留的 `/dsh-git` 路由(从 ≤1.3.0 热更新上来),新实例会跳过注册并记一条
+  说明,应用照常启动,重启 DSH 后恢复。
+
 ## [1.3.0] - 2026-12-30
 
 ### 升级

@@ -123,6 +123,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/e2e-deploy.mjs
 
+      # 「升级时旧实例没卸载路由 → 新实例 duplicate prefix route → 宿主 exit 1」的回归闸门。
+      # 用全局 dsh 自带的真 cordis(4.3.0)+ 刚构建出的 lib/index.js,在假 webServer 上模拟
+      # fiber 卸载/重载与「孤儿路由」两档,不需要浏览器,几十毫秒。
+      - name: 宿主热重载探针(卸载必须释放 /dsh-git 路由)
+        run: node scripts/probe-host-reload.mjs
+
       # 截图是这次运行唯一「给人看」的证据(界面出得来、插件在跑),
       # 失败时更要拿到现场,所以 `always()`。
       - name: 上传截图
