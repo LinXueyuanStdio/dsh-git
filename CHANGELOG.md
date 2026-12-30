@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-31
+
 ### 修复
 
 - **升级/热更新时插件不再把 DSH 宿主带崩(`webserver: duplicate prefix route "/dsh-git"`)。**
@@ -247,7 +249,8 @@
 - 远端页签以 GitHub 为准；本地**未推送**的提交在 Code 树里看不到对应文件。
 - 暂存是**文件级**的（M1），没有 hunk 级暂存。
 
-[Unreleased]: https://github.com/LinXueyuanStdio/dsh-git/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/LinXueyuanStdio/dsh-git/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/LinXueyuanStdio/dsh-git/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/LinXueyuanStdio/dsh-git/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/LinXueyuanStdio/dsh-git/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/LinXueyuanStdio/dsh-git/compare/v1.1.1...v1.2.0
